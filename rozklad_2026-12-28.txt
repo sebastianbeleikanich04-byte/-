@@ -1,0 +1,12 @@
+DOMUS BETHANIAE (28 DEC - 03 JAN)
+
+LUN: Lodi: Adam | Euc/Vesp: Alvaro | Acc: Juan Jose | Lett: Giovanni | Pane: Mattias
+MAR: Lodi: Alejandro | Euc/Vesp: Eliasz | Acc: Luciano | Lett: Jose Antonio | Pane: Sebastian
+MER: Lodi: Landorff | Parola: Gruppo | Acc: Mattias | Lett: Jose Eugenio | Pane: Stefan
+GIO: Lodi: Sebastian | Euc/Vesp: Stefan | Acc: Adam | Lett: Mwansa | Pane: Juan Jose
+VEN: Lodi: Thiago | Euc/Vesp: Tomasz | Acc: Juan Jose | Lett: Pierre
+SAB: Lodi: Giovanni | Euc/Vesp: Alvaro | Acc: Luciano | Lett: Jose Antonio
+DOM: Lodi: Gruppo | II Vespri: Alejandro | Acc 1/2: Adam, Mattias | Incenso: Luciano
+
+Враховані заміни:
+- 2026-12-23 accolito: Adam → Luigi (-2/+2)

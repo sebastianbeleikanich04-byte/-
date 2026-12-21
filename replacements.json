@@ -5,6 +5,6 @@
     "from": "Adam",
     "to": "Luigi",
     "reason": "заміна посеред тижня",
-    "applied": false
+    "applied": true
   }
 ]
