@@ -45,25 +45,25 @@ class Person:
 
 PEOPLE = [
     # Семінаристи
-    Person("Sebastian", True, frozenset({"pane", "cantore", "lettore", "accolito", "incenso"}), 15),
-    Person("Stefan", True, frozenset({"pane", "cantore", "lettore", "accolito", "incenso"}), 15),
-    Person("Juan Jose", True, frozenset({"pane", "cantore", "lettore", "accolito", "incenso"}), 15),
-    Person("Adam", True, frozenset({"pane", "cantore", "lettore", "accolito", "incenso"}), 15),
-    Person("Mattias", True, frozenset({"pane", "cantore", "lettore", "accolito", "incenso"}), 15),
-    Person("Luciano", True, frozenset({"pane", "accolito", "incenso"}), 15),
+    Person("Sebastian", True, frozenset({"pane", "cantore", "lettore", "accolito", "incenso"}), 18),
+    Person("Stefan", True, frozenset({"pane", "cantore", "lettore", "accolito", "incenso"}), 18),
+    Person("Juan Jose", True, frozenset({"pane", "cantore", "lettore", "accolito", "incenso"}), 18),
+    Person("Adam", True, frozenset({"pane", "cantore", "lettore", "accolito", "incenso"}), 18),
+    Person("Mattias", True, frozenset({"pane", "cantore", "lettore", "accolito", "incenso"}), 18),
+    Person("Luciano", True, frozenset({"pane", "accolito", "incenso"}), 18),
     # Пресвітери / кантори та читці
-    Person("Alejandro", False, frozenset({"cantore"}), 6),
-    Person("Giovanni", False, frozenset({"cantore", "lettore"}), 6),
-    Person("Luigi", False, frozenset({"cantore", "lettore"}), 6),
-    Person("Alvaro", False, frozenset({"cantore"}), 6),
-    Person("Landorff", False, frozenset({"cantore"}), 6),
-    Person("Thiago", False, frozenset({"cantore"}), 6),
-    Person("Eliasz", False, frozenset({"cantore"}), 6),
-    Person("Tomasz", False, frozenset({"cantore"}), 6),
-    Person("Pierre", False, frozenset({"lettore"}), 6),
-    Person("Jose Antonio", False, frozenset({"lettore"}), 6),
-    Person("Jose Eugenio", False, frozenset({"lettore"}), 6),
-    Person("Mwansa", False, frozenset({"lettore"}), 6),
+    Person("Alejandro", False, frozenset({"cantore"}), 8),
+    Person("Giovanni", False, frozenset({"cantore", "lettore"}), 8),
+    Person("Luigi", False, frozenset({"cantore", "lettore"}), 8),
+    Person("Alvaro", False, frozenset({"cantore"}), 8),
+    Person("Landorff", False, frozenset({"cantore"}), 8),
+    Person("Thiago", False, frozenset({"cantore"}), 8),
+    Person("Eliasz", False, frozenset({"cantore"}), 8),
+    Person("Tomasz", False, frozenset({"cantore"}), 8),
+    Person("Pierre", False, frozenset({"lettore"}), 8),
+    Person("Jose Antonio", False, frozenset({"lettore"}), 8),
+    Person("Jose Eugenio", False, frozenset({"lettore"}), 8),
+    Person("Mwansa", False, frozenset({"lettore"}), 8),
 ]
 
 PEOPLE_BY_NAME = {p.name: p for p in PEOPLE}
@@ -198,6 +198,7 @@ def pick_person(
     day_idx: int,
     used_today: set[str],
     weekly_points_x2: dict[str, int],
+    weekly_roles: dict[str, list[str]],
     history: dict,
     seminarista_only: bool,
 ) -> Person:
@@ -211,6 +212,7 @@ def pick_person(
             return False
         return True
 
+    # Строго 1 служіння на день (якщо можливо)
     candidates = [p for p in PEOPLE if allowed_for_slot(p) and p.name not in used_today]
     if not candidates:
         candidates = [p for p in PEOPLE if allowed_for_slot(p)]
@@ -220,28 +222,19 @@ def pick_person(
     def score(p: Person) -> tuple:
         cap_x2 = p.max_weekly_points * 2
         over_cap = 1 if weekly_points_x2[p.name] + WEIGHTS_X2[role] > cap_x2 else 0
-        same_role_prev = (
-            1
-            if history["last_role"].get(p.name) == role
-            and history["last_day_index"].get(p.name) == day_idx - 1
-            else 0
-        )
-        consecutive = history["last_day_index"].get(p.name, -99) == day_idx - 1
-        consec_penalty = 0
-        if consecutive:
-            if not p.seminarista:
-                consec_penalty = 2
-            elif history["streak"].get(p.name, 0) >= 2:
-                consec_penalty = 1
+
+        # Головна вимога: кожен день інше служіння (не повторювати останню роль і не накопичувати ту саму роль за тиждень)
+        prev_role_same = 1 if history["last_role"].get(p.name) == role else 0
+        same_role_count_week = weekly_roles.get(p.name, []).count(role)
 
         special_penalty = 0
         if p.name == "Giovanni" and slot_name == "CANTORE_II_VESPRI":
             special_penalty = 5
 
-        # М'який баланс для cantore: не даємо перекосу через бали за pane/accolito
+        # Більше співу семінаристам (дозволяємо їм служити кілька днів поспіль без штрафу за streak)
         hist_pts_x2 = history["points_x2"].get(p.name, 0)
         if role == "cantore":
-            sem_bias = -6 if p.seminarista else 0
+            sem_bias = -14 if p.seminarista else 0
             score_pts = max(0, hist_pts_x2 + sem_bias)
         else:
             score_pts = hist_pts_x2
@@ -249,8 +242,8 @@ def pick_person(
         return (
             over_cap,
             special_penalty,
-            same_role_prev,
-            consec_penalty,
+            prev_role_same,
+            same_role_count_week,
             score_pts,
             weekly_points_x2[p.name],
             p.name,
@@ -264,6 +257,7 @@ def pick_lettore_group(
     day_idx: int,
     used_today: set[str],
     weekly_points_x2: dict[str, int],
+    weekly_roles: dict[str, list[str]],
     history: dict,
     seminarista_lettore_used_week: bool,
 ) -> tuple[list[str], int, bool]:
@@ -285,7 +279,14 @@ def pick_lettore_group(
                 and weekly_points_x2[name] + WEIGHTS_X2["lettore"] <= PEOPLE_BY_NAME[name].max_weekly_points * 2
             ]
             if candidates:
-                candidates.sort(key=lambda p: (history["points_x2"].get(p.name, 0), weekly_points_x2[p.name], p.name))
+                candidates.sort(
+                    key=lambda p: (
+                        1 if history["last_role"].get(p.name) == "lettore" else 0,
+                        weekly_roles.get(p.name, []).count("lettore"),
+                        history["points_x2"].get(p.name, 0),
+                        p.name,
+                    )
+                )
                 chosen = candidates[0]
                 history["lettore_cursor"] = (idx + 1) % n
                 return [chosen.name], WEIGHTS_X2["lettore"], True
@@ -305,7 +306,7 @@ def pick_lettore_group(
             history["lettore_cursor"] = (idx + 1) % n
             return [person_name], WEIGHTS_X2["lettore"], seminarista_lettore_used_week
 
-    p = pick_person("LETTORE", "lettore", day_idx, used_today, weekly_points_x2, history, False)
+    p = pick_person("LETTORE", "lettore", day_idx, used_today, weekly_points_x2, weekly_roles, history, False)
     used_sem = seminarista_lettore_used_week or p.seminarista
     return [p.name], WEIGHTS_X2["lettore"], used_sem
 
@@ -313,6 +314,7 @@ def pick_lettore_group(
 def record_assignment(
     history: dict,
     weekly_points_x2: dict[str, int],
+    weekly_roles: dict[str, list[str]],
     person_name: str,
     role: str,
     day_idx: int,
@@ -320,6 +322,7 @@ def record_assignment(
 ) -> None:
     pts = WEIGHTS_X2[role] if points_x2 is None else points_x2
     weekly_points_x2[person_name] += pts
+    weekly_roles.setdefault(person_name, []).append(role)
     history["points_x2"][person_name] = history["points_x2"].get(person_name, 0) + pts
     if history["last_day_index"].get(person_name) == day_idx - 1:
         history["streak"][person_name] = history["streak"].get(person_name, 1) + 1
@@ -554,6 +557,7 @@ def main() -> None:
     schedule: dict[str, dict] = {d: {} for d in DAYS}
     used_today: dict[str, set[str]] = {d: set() for d in DAYS}
     weekly_points_x2: dict[str, int] = {p.name: 0 for p in PEOPLE}
+    weekly_roles: dict[str, list[str]] = {p.name: [] for p in PEOPLE}
     seminarista_lettore_used_week = False
 
     # 1. Якірне служіння PANE — строго по колу лише на LUN, MAR, GIO, VEN
@@ -571,7 +575,7 @@ def main() -> None:
 
         schedule[d]["PANE"] = person.name
         used_today[d].add(person.name)
-        record_assignment(history, weekly_points_x2, person.name, "pane", day_idx)
+        record_assignment(history, weekly_points_x2, weekly_roles, person.name, "pane", day_idx)
 
     history["pane_cursor"] = pane_cursor
 
@@ -584,48 +588,67 @@ def main() -> None:
 
         if d != "DOM":
             if not is_role_cancelled({"cantore_lodi", "cantore"}, canc_roles):
-                p = pick_person("CANTORE_LODI", "cantore", day_idx, used_today[d], weekly_points_x2, history, False)
+                p = pick_person(
+                    "CANTORE_LODI", "cantore", day_idx, used_today[d], weekly_points_x2, weekly_roles, history, False
+                )
                 schedule[d]["CANTORE_LODI"] = p.name
                 used_today[d].add(p.name)
-                record_assignment(history, weekly_points_x2, p.name, "cantore", day_idx)
+                record_assignment(history, weekly_points_x2, weekly_roles, p.name, "cantore", day_idx)
 
             if d not in {"MER", "SAB"} and not is_role_cancelled({"cantore_euc_vesp"}, canc_roles):
                 for slot_name in ("CANTORE_EUC_VESP_1", "CANTORE_EUC_VESP_2"):
-                    p = pick_person(slot_name, "cantore", day_idx, used_today[d], weekly_points_x2, history, False)
+                    p = pick_person(
+                        slot_name, "cantore", day_idx, used_today[d], weekly_points_x2, weekly_roles, history, False
+                    )
                     schedule[d][slot_name] = p.name
                     used_today[d].add(p.name)
                     record_assignment(history, weekly_points_x2, p.name, "cantore", day_idx)
 
             if not is_role_cancelled({"accolito"}, canc_roles):
-                p = pick_person("ACCOLITO", "accolito", day_idx, used_today[d], weekly_points_x2, history, True)
+                p = pick_person(
+                    "ACCOLITO", "accolito", day_idx, used_today[d], weekly_points_x2, weekly_roles, history, True
+                )
                 schedule[d]["ACCOLITO"] = p.name
                 used_today[d].add(p.name)
                 record_assignment(history, weekly_points_x2, p.name, "accolito", day_idx)
 
             if not is_role_cancelled({"lettore"}, canc_roles):
                 readers, pts_each_x2, seminarista_lettore_used_week = pick_lettore_group(
-                    day_idx, used_today[d], weekly_points_x2, history, seminarista_lettore_used_week
+                    day_idx,
+                    used_today[d],
+                    weekly_points_x2,
+                    weekly_roles,
+                    history,
+                    seminarista_lettore_used_week,
                 )
                 schedule[d]["LETTORE"] = ", ".join(readers)
                 for r_name in readers:
                     used_today[d].add(r_name)
-                    record_assignment(history, weekly_points_x2, r_name, "lettore", day_idx, points_x2=pts_each_x2)
+                    record_assignment(
+                        history, weekly_points_x2, weekly_roles, r_name, "lettore", day_idx, points_x2=pts_each_x2
+                    )
         else:
             if not is_role_cancelled({"cantore_ii_vespri", "cantore"}, canc_roles):
-                p = pick_person("CANTORE_II_VESPRI", "cantore", day_idx, used_today[d], weekly_points_x2, history, False)
+                p = pick_person(
+                    "CANTORE_II_VESPRI", "cantore", day_idx, used_today[d], weekly_points_x2, weekly_roles, history, False
+                )
                 schedule[d]["CANTORE_II_VESPRI"] = p.name
                 used_today[d].add(p.name)
                 record_assignment(history, weekly_points_x2, p.name, "cantore", day_idx)
 
             for slot_name in ("ACCOLITO_1", "ACCOLITO_2"):
                 if not is_role_cancelled({"accolito"}, canc_roles):
-                    p = pick_person(slot_name, "accolito", day_idx, used_today[d], weekly_points_x2, history, True)
+                    p = pick_person(
+                        slot_name, "accolito", day_idx, used_today[d], weekly_points_x2, weekly_roles, history, True
+                    )
                     schedule[d][slot_name] = p.name
                     used_today[d].add(p.name)
                     record_assignment(history, weekly_points_x2, p.name, "accolito", day_idx)
 
             if not is_role_cancelled({"incenso"}, canc_roles):
-                p = pick_person("INCENSO", "incenso", day_idx, used_today[d], weekly_points_x2, history, True)
+                p = pick_person(
+                    "INCENSO", "incenso", day_idx, used_today[d], weekly_points_x2, weekly_roles, history, True
+                )
                 schedule[d]["INCENSO"] = p.name
                 used_today[d].add(p.name)
                 record_assignment(history, weekly_points_x2, p.name, "incenso", day_idx)
