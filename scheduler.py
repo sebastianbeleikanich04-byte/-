@@ -45,13 +45,13 @@ class Person:
 
 PEOPLE = [
     # Семінаристи
-    Person("Sebastian", True, frozenset({"pane", "cantore", "lettore", "accolito", "incenso"}), 12),
-    Person("Stefan", True, frozenset({"pane", "cantore", "lettore", "accolito", "incenso"}), 12),
-    Person("Juan Jose", True, frozenset({"pane", "cantore", "lettore", "accolito", "incenso"}), 12),
-    Person("Adam", True, frozenset({"pane", "cantore", "lettore", "accolito", "incenso"}), 12),
-    Person("Mattias", True, frozenset({"pane", "cantore", "lettore", "accolito", "incenso"}), 12),
-    Person("Luciano", True, frozenset({"pane", "accolito", "incenso"}), 12),
-    # Кантори та читці
+    Person("Sebastian", True, frozenset({"pane", "cantore", "lettore", "accolito", "incenso"}), 15),
+    Person("Stefan", True, frozenset({"pane", "cantore", "lettore", "accolito", "incenso"}), 15),
+    Person("Juan Jose", True, frozenset({"pane", "cantore", "lettore", "accolito", "incenso"}), 15),
+    Person("Adam", True, frozenset({"pane", "cantore", "lettore", "accolito", "incenso"}), 15),
+    Person("Mattias", True, frozenset({"pane", "cantore", "lettore", "accolito", "incenso"}), 15),
+    Person("Luciano", True, frozenset({"pane", "accolito", "incenso"}), 15),
+    # Пресвітери / кантори та читці
     Person("Alejandro", False, frozenset({"cantore"}), 6),
     Person("Giovanni", False, frozenset({"cantore", "lettore"}), 6),
     Person("Luigi", False, frozenset({"cantore", "lettore"}), 6),
@@ -96,7 +96,6 @@ def load_history() -> dict:
     data.setdefault("pane_cursor", 0)
     data.setdefault("lettore_cursor", 0)
 
-    # Міграція зі старих цілих points, якщо points_x2 ще порожній
     legacy_points = data.get("points", {})
     for p in PEOPLE:
         if p.name not in data["points_x2"]:
@@ -205,15 +204,21 @@ def pick_person(
     history: dict,
     seminarista_only: bool,
 ) -> Person:
-    candidates = [
-        p
-        for p in PEOPLE
-        if role in p.roles
-        and p.name not in used_today
-        and (not seminarista_only or p.seminarista)
-    ]
+    def allowed_for_slot(p: Person) -> bool:
+        if role not in p.roles:
+            return False
+        if seminarista_only and not p.seminarista:
+            return False
+        # Alejandro — тільки на LODI або на недільні II Vespri
+        if p.name == "Alejandro" and slot_name not in {"CANTORE_LODI", "CANTORE_II_VESPRI"}:
+            return False
+        return True
+
+    candidates = [p for p in PEOPLE if allowed_for_slot(p) and p.name not in used_today]
     if not candidates:
-        candidates = [p for p in PEOPLE if role in p.roles and (not seminarista_only or p.seminarista)]
+        candidates = [p for p in PEOPLE if allowed_for_slot(p)]
+    if not candidates:
+        candidates = [p for p in PEOPLE if role in p.roles]
 
     def score(p: Person) -> tuple:
         cap_x2 = p.max_weekly_points * 2
@@ -235,17 +240,16 @@ def pick_person(
         special_penalty = 0
         if p.name == "Giovanni" and slot_name == "CANTORE_II_VESPRI":
             special_penalty = 5
-        if p.name == "Alejandro" and slot_name not in {
-            "CANTORE_LODI",
-            "CANTORE_EUC_VESP_1",
-            "CANTORE_EUC_VESP_2",
-            "CANTORE_II_VESPRI",
-        }:
-            special_penalty = 5
+
+        # Більше співу для семінаристів, щоб розвантажити пресвітерів-канторів
+        cantor_group_pref = 0
+        if role == "cantore":
+            cantor_group_pref = 0 if p.seminarista else 1
 
         return (
             over_cap,
             special_penalty,
+            cantor_group_pref,
             same_role_prev,
             consec_penalty,
             history["points_x2"].get(p.name, 0),
@@ -263,7 +267,6 @@ def pick_lettore_group(
     weekly_points_x2: dict[str, int],
     history: dict,
 ) -> tuple[list[str], int]:
-    """Повертає (список_імен_читців, бали_x2_на_кожного)."""
     cursor = int(history.get("lettore_cursor", 0)) % len(LETTORE_CYCLE)
     n = len(LETTORE_CYCLE)
 
@@ -271,11 +274,10 @@ def pick_lettore_group(
         idx = (cursor + offset) % n
         group = LETTORE_CYCLE[idx]
 
-        # Особливий випадок: Mwansa завжди в парі з Giovanni
         if group == ("Mwansa", "Giovanni"):
             if "Mwansa" not in used_today and "Giovanni" not in used_today:
                 history["lettore_cursor"] = (idx + 1) % n
-                return ["Mwansa", "Giovanni"], 1  # 2 / 2 = 1 (тобто 0.5 бала кожному)
+                return ["Mwansa", "Giovanni"], 1
             continue
 
         person_name = group[0]
@@ -286,7 +288,6 @@ def pick_lettore_group(
             history["lettore_cursor"] = (idx + 1) % n
             return [person_name], WEIGHTS_X2["lettore"]
 
-    # Fallback через звичайний підбір, якщо всі з циклу зайняті/вичерпали ліміт
     p = pick_person("LETTORE", "lettore", day_idx, used_today, weekly_points_x2, history, False)
     return [p.name], WEIGHTS_X2["lettore"]
 
@@ -416,7 +417,7 @@ def generate_pdf(
 
     c.showPage()
 
-    # --- Сторінка 2: SERVIZIO LITURGICO ---
+    # --- Сторінка 2: SERVIZIO LITURGICO (без колонки LODI + EUCARISTIA) ---
     y = height - margin
     c.setFont("Helvetica-Bold", 16)
     c.drawString(margin, y, "DOMUS BETHANIAE")
@@ -427,8 +428,8 @@ def generate_pdf(
     c.drawString(margin, y, "SERVIZIO LITURGICO")
     y -= 8 * mm
 
-    lit_widths = [32 * mm, 46 * mm, 38 * mm, 42 * mm, 24 * mm]
-    lit_headers = ["GIORNO", "LODI + EUCARISTIA", "LETTORE", "ACCOLITO 1 / 2", "INCENSO"]
+    lit_widths = [34 * mm, 54 * mm, 62 * mm, 32 * mm]
+    lit_headers = ["GIORNO", "LETTORE", "ACCOLITO 1 / 2", "INCENSO"]
 
     x = margin
     c.setFillColor(colors.HexColor("#E8ECEF"))
@@ -446,20 +447,18 @@ def generate_pdf(
         day_label = f"{DAY_NAMES_IT[d]}\n{d_date[5:]}"
 
         if d_date in cancelled_days:
-            vals = [day_label, "ANNULLATO", "—", "—", "—"]
+            vals = [day_label, "ANNULLATO", "—", "—"]
         else:
             s = schedule[d]
             if d == "DOM":
-                lit_main = "LODI + II VESPRI"
                 lett = "—"
                 acc = f"1: {s.get('ACCOLITO_1', '—')}\n2: {s.get('ACCOLITO_2', '—')}"
                 inc = s.get("INCENSO", "—")
             else:
-                lit_main = "LODI + EUCARISTIA*" if d == "LUN" else "LODI + EUCARISTIA"
                 lett = s.get("LETTORE", "—")
                 acc = s.get("ACCOLITO", "—")
                 inc = "—"
-            vals = [day_label, lit_main, lett, acc, inc]
+            vals = [day_label, lett, acc, inc]
 
         x = margin
         c.setFont("Helvetica", 8.5)
@@ -468,7 +467,7 @@ def generate_pdf(
             c.rect(x, y - row_h, w, row_h, fill=0, stroke=1)
             ty = y - 4.5 * mm
             for line in val.split("\n")[:3]:
-                c.drawString(x + 2 * mm, ty, line[:32])
+                c.drawString(x + 2 * mm, ty, line[:42])
                 ty -= 4.2 * mm
             x += w
         y -= row_h
@@ -571,7 +570,6 @@ def main() -> None:
                 used_today[d].add(p.name)
                 record_assignment(history, weekly_points_x2, p.name, "cantore", day_idx)
 
-            # На MER і SAB окремих канторів на EUCARISTIA / VESPRI не призначаємо
             if d not in {"MER", "SAB"} and not is_role_cancelled({"cantore_euc_vesp"}, canc_roles):
                 for slot_name in ("CANTORE_EUC_VESP_1", "CANTORE_EUC_VESP_2"):
                     p = pick_person(slot_name, "cantore", day_idx, used_today[d], weekly_points_x2, history, False)
