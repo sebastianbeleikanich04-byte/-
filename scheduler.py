@@ -241,24 +241,24 @@ def pick_person(
         if p.name == "Giovanni" and slot_name == "CANTORE_II_VESPRI":
             special_penalty = 5
 
-        # Більше співу для семінаристів, щоб розвантажити пресвітерів-канторів
-        cantor_group_pref = 0
-        if role == "cantore":
-            cantor_group_pref = 0 if p.seminarista else 1
+        # М'який баланс: семінаристи трохи охочіше беруть спів, але не витісняють пресвітерів
+        hist_pts_x2 = history["points_x2"].get(p.name, 0)
+        if role == "cantore" and p.seminarista:
+            hist_pts_x2 = max(0, hist_pts_x2 - 2)
 
         return (
             over_cap,
             special_penalty,
-            cantor_group_pref,
             same_role_prev,
             consec_penalty,
-            history["points_x2"].get(p.name, 0),
+            hist_pts_x2,
             weekly_points_x2[p.name],
             p.name,
         )
 
     candidates.sort(key=score)
     return candidates[0]
+    
 
 
 def pick_lettore_group(
