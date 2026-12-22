@@ -20,6 +20,9 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Install dependencies
+        run: pip install reportlab
+
       - name: Run scheduler
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
@@ -30,6 +33,6 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add history.json replacements.json rozklad_*.txt
+          git add history.json replacements.json Foglio_CANTO-LITURGIA_*.pdf
           git diff --staged --quiet || git commit -m "Update weekly schedule and history"
           git push
