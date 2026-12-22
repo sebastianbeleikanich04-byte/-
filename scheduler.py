@@ -69,18 +69,15 @@ PEOPLE = [
 PEOPLE_BY_NAME = {p.name: p for p in PEOPLE}
 PANE_POOL = [p for p in PEOPLE if p.seminarista and "pane" in p.roles]
 
-# Коло читачів: Jose Eugenio, Jose Antonio, пара Mwansa+Giovanni, Pierre, Luigi, семінаристи-читці
+SEMINARISTA_READERS = ("Sebastian", "Stefan", "Juan Jose", "Adam", "Mattias")
+
 LETTORE_CYCLE = [
     ("Jose Eugenio",),
     ("Jose Antonio",),
     ("Mwansa", "Giovanni"),
     ("Pierre",),
     ("Luigi",),
-    ("Sebastian",),
-    ("Stefan",),
-    ("Juan Jose",),
-    ("Adam",),
-    ("Mattias",),
+    ("SEMINARISTA_GROUP",),
 ]
 
 
@@ -241,24 +238,26 @@ def pick_person(
         if p.name == "Giovanni" and slot_name == "CANTORE_II_VESPRI":
             special_penalty = 5
 
-        # М'який баланс: семінаристи трохи охочіше беруть спів, але не витісняють пресвітерів
+        # М'який баланс для cantore: не даємо перекосу через бали за pane/accolito
         hist_pts_x2 = history["points_x2"].get(p.name, 0)
-        if role == "cantore" and p.seminarista:
-            hist_pts_x2 = max(0, hist_pts_x2 - 2)
+        if role == "cantore":
+            sem_bias = -6 if p.seminarista else 0
+            score_pts = max(0, hist_pts_x2 + sem_bias)
+        else:
+            score_pts = hist_pts_x2
 
         return (
             over_cap,
             special_penalty,
             same_role_prev,
             consec_penalty,
-            hist_pts_x2,
+            score_pts,
             weekly_points_x2[p.name],
             p.name,
         )
 
     candidates.sort(key=score)
     return candidates[0]
-    
 
 
 def pick_lettore_group(
@@ -266,7 +265,8 @@ def pick_lettore_group(
     used_today: set[str],
     weekly_points_x2: dict[str, int],
     history: dict,
-) -> tuple[list[str], int]:
+    seminarista_lettore_used_week: bool,
+) -> tuple[list[str], int, bool]:
     cursor = int(history.get("lettore_cursor", 0)) % len(LETTORE_CYCLE)
     n = len(LETTORE_CYCLE)
 
@@ -274,10 +274,27 @@ def pick_lettore_group(
         idx = (cursor + offset) % n
         group = LETTORE_CYCLE[idx]
 
+        if group == ("SEMINARISTA_GROUP",):
+            if seminarista_lettore_used_week:
+                continue
+            candidates = [
+                PEOPLE_BY_NAME[name]
+                for name in SEMINARISTA_READERS
+                if name in PEOPLE_BY_NAME
+                and name not in used_today
+                and weekly_points_x2[name] + WEIGHTS_X2["lettore"] <= PEOPLE_BY_NAME[name].max_weekly_points * 2
+            ]
+            if candidates:
+                candidates.sort(key=lambda p: (history["points_x2"].get(p.name, 0), weekly_points_x2[p.name], p.name))
+                chosen = candidates[0]
+                history["lettore_cursor"] = (idx + 1) % n
+                return [chosen.name], WEIGHTS_X2["lettore"], True
+            continue
+
         if group == ("Mwansa", "Giovanni"):
             if "Mwansa" not in used_today and "Giovanni" not in used_today:
                 history["lettore_cursor"] = (idx + 1) % n
-                return ["Mwansa", "Giovanni"], 1
+                return ["Mwansa", "Giovanni"], 1, seminarista_lettore_used_week
             continue
 
         person_name = group[0]
@@ -286,10 +303,11 @@ def pick_lettore_group(
             continue
         if weekly_points_x2[person_name] + WEIGHTS_X2["lettore"] <= person.max_weekly_points * 2:
             history["lettore_cursor"] = (idx + 1) % n
-            return [person_name], WEIGHTS_X2["lettore"]
+            return [person_name], WEIGHTS_X2["lettore"], seminarista_lettore_used_week
 
     p = pick_person("LETTORE", "lettore", day_idx, used_today, weekly_points_x2, history, False)
-    return [p.name], WEIGHTS_X2["lettore"]
+    used_sem = seminarista_lettore_used_week or p.seminarista
+    return [p.name], WEIGHTS_X2["lettore"], used_sem
 
 
 def record_assignment(
@@ -536,6 +554,7 @@ def main() -> None:
     schedule: dict[str, dict] = {d: {} for d in DAYS}
     used_today: dict[str, set[str]] = {d: set() for d in DAYS}
     weekly_points_x2: dict[str, int] = {p.name: 0 for p in PEOPLE}
+    seminarista_lettore_used_week = False
 
     # 1. Якірне служіння PANE — строго по колу лише на LUN, MAR, GIO, VEN
     pane_cursor = int(history.get("pane_cursor", 0)) % max(1, len(PANE_POOL))
@@ -552,79 +571,4 @@ def main() -> None:
 
         schedule[d]["PANE"] = person.name
         used_today[d].add(person.name)
-        record_assignment(history, weekly_points_x2, person.name, "pane", day_idx)
-
-    history["pane_cursor"] = pane_cursor
-
-    # 2. Решта ролей
-    for day_idx, d in enumerate(DAYS):
-        d_date = week_dates[d]
-        if d_date in cancelled_days:
-            continue
-        canc_roles = cancelled_roles_by_date.get(d_date, set())
-
-        if d != "DOM":
-            if not is_role_cancelled({"cantore_lodi", "cantore"}, canc_roles):
-                p = pick_person("CANTORE_LODI", "cantore", day_idx, used_today[d], weekly_points_x2, history, False)
-                schedule[d]["CANTORE_LODI"] = p.name
-                used_today[d].add(p.name)
-                record_assignment(history, weekly_points_x2, p.name, "cantore", day_idx)
-
-            if d not in {"MER", "SAB"} and not is_role_cancelled({"cantore_euc_vesp"}, canc_roles):
-                for slot_name in ("CANTORE_EUC_VESP_1", "CANTORE_EUC_VESP_2"):
-                    p = pick_person(slot_name, "cantore", day_idx, used_today[d], weekly_points_x2, history, False)
-                    schedule[d][slot_name] = p.name
-                    used_today[d].add(p.name)
-                    record_assignment(history, weekly_points_x2, p.name, "cantore", day_idx)
-
-            if not is_role_cancelled({"accolito"}, canc_roles):
-                p = pick_person("ACCOLITO", "accolito", day_idx, used_today[d], weekly_points_x2, history, True)
-                schedule[d]["ACCOLITO"] = p.name
-                used_today[d].add(p.name)
-                record_assignment(history, weekly_points_x2, p.name, "accolito", day_idx)
-
-            if not is_role_cancelled({"lettore"}, canc_roles):
-                readers, pts_each_x2 = pick_lettore_group(day_idx, used_today[d], weekly_points_x2, history)
-                schedule[d]["LETTORE"] = ", ".join(readers)
-                for r_name in readers:
-                    used_today[d].add(r_name)
-                    record_assignment(history, weekly_points_x2, r_name, "lettore", day_idx, points_x2=pts_each_x2)
-        else:
-            if not is_role_cancelled({"cantore_ii_vespri", "cantore"}, canc_roles):
-                p = pick_person("CANTORE_II_VESPRI", "cantore", day_idx, used_today[d], weekly_points_x2, history, False)
-                schedule[d]["CANTORE_II_VESPRI"] = p.name
-                used_today[d].add(p.name)
-                record_assignment(history, weekly_points_x2, p.name, "cantore", day_idx)
-
-            for slot_name in ("ACCOLITO_1", "ACCOLITO_2"):
-                if not is_role_cancelled({"accolito"}, canc_roles):
-                    p = pick_person(slot_name, "accolito", day_idx, used_today[d], weekly_points_x2, history, True)
-                    schedule[d][slot_name] = p.name
-                    used_today[d].add(p.name)
-                    record_assignment(history, weekly_points_x2, p.name, "accolito", day_idx)
-
-            if not is_role_cancelled({"incenso"}, canc_roles):
-                p = pick_person("INCENSO", "incenso", day_idx, used_today[d], weekly_points_x2, history, True)
-                schedule[d]["INCENSO"] = p.name
-                used_today[d].add(p.name)
-                record_assignment(history, weekly_points_x2, p.name, "incenso", day_idx)
-
-    for p in PEOPLE:
-        if history["last_day_index"].get(p.name, -99) >= 0:
-            history["last_day_index"][p.name] -= 7
-
-    HISTORY_FILE.write_text(json.dumps(history, ensure_ascii=False, indent=2), encoding="utf-8")
-
-    pdf_path = Path(f"Foglio_CANTO-LITURGIA_{monday.strftime('%Y-%m-%d')}.pdf")
-    generate_pdf(pdf_path, date_range, week_dates, schedule, cancelled_days, applied_notes)
-
-    caption = f"DOMUS BETHANIAE ({date_range})"
-    if applied_notes:
-        caption += "\n" + "\n".join(f"- {n}" for n in applied_notes[:4])
-
-    send_telegram_document(pdf_path, caption)
-    print(f"Згенеровано та надіслано: {pdf_path}")
-
-
-if __name__ == "__main__":
-    main()
+        record_assignment(history, weekly_points_x2, person
